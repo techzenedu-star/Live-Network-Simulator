@@ -1,0 +1,1958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NetSim · Live Network Switch Simulator</title>
+  <meta name="description" content="An interactive network simulator: 8 devices, one switch, every link visible and working. Watch ARP, MAC learning, flooding and unicast forwarding live." />
+  <meta name="author" content="Abhrajyoti Dutta" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1220'/%3E%3Cpath d='M12 20h40M12 44h40M32 20v24' stroke='%2322d3ee' stroke-width='5' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%2334d399'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --bg: #060a14;
+      --panel: rgba(255, 255, 255, 0.045);
+      --panel-2: rgba(255, 255, 255, 0.07);
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #e6edf9;
+      --muted: #8a98b5;
+      --cyan: #22d3ee;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --pink: #f472b6;
+      --violet: #a78bfa;
+      --red: #f87171;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+      padding: 0 clamp(12px, 3vw, 36px) 0;
+      overflow-x: hidden;
+    }
+    .mono { font-family: var(--mono); }
+    .is-hidden { display: none !important; }
+
+    /* ---------- animated background ---------- */
+    .bg-orb { position: fixed; border-radius: 50%; filter: blur(110px); opacity: 0.35; z-index: -3; pointer-events: none; }
+    .orb-a { width: 540px; height: 540px; background: #0ea5e9; top: -160px; left: -120px; animation: drift 18s ease-in-out infinite alternate; }
+    .orb-b { width: 500px; height: 500px; background: #7c3aed; bottom: -160px; right: -120px; animation: drift 22s ease-in-out infinite alternate-reverse; }
+    .orb-c { width: 380px; height: 380px; background: #06b6d4; top: 40%; left: 45%; opacity: 0.14; animation: drift 26s ease-in-out infinite alternate; }
+    .bg-grid {
+      position: fixed; inset: 0; z-index: -2; pointer-events: none;
+      background-image:
+        linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+      background-size: 44px 44px;
+      mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
+      -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
+    }
+    @keyframes drift { to { transform: translate(90px, 60px) scale(1.12); } }
+
+    /* =========================================================
+       LANDING VIEW (HIGH-GRAPHICS FRONT INTERFACE)
+       ========================================================= */
+    .landing-view {
+      position: relative;
+      max-width: 1380px;
+      margin: 0 auto;
+      animation: viewIn 0.55s cubic-bezier(.22,1,.36,1);
+    }
+    .sim-view {
+      animation: viewIn 0.55s cubic-bezier(.22,1,.36,1);
+    }
+    @keyframes viewIn {
+      from { opacity: 0; transform: translateY(14px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    #heroCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: -1;
+      pointer-events: none;
+    }
+
+    /* Landing Navigation */
+    .land-nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 20px 0;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+    }
+    .nav-title {
+      display: block;
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: -.02em;
+    }
+    .nav-title span {
+      background: linear-gradient(90deg, var(--cyan), var(--violet));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .nav-sub {
+      display: block;
+      font-size: .74rem;
+      color: var(--muted);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: .88rem;
+      font-weight: 600;
+      transition: color .2s;
+    }
+    .nav-links a:hover { color: var(--text); }
+
+    /* Glowing Launch Buttons */
+    .btn-launch {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      border: 0;
+      cursor: pointer;
+      color: #fff;
+      font-family: var(--sans);
+      font-weight: 700;
+      border-radius: 14px;
+      overflow: hidden;
+      background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 50%, #7c3aed 100%);
+      box-shadow: 0 10px 30px rgba(6, 182, 212, 0.35), inset 0 1px 0 rgba(255,255,255,0.3);
+      transition: transform .18s ease, box-shadow .22s ease, filter .22s ease;
+    }
+    .btn-launch svg { width: 17px; height: 17px; flex-shrink: 0; }
+    .btn-launch:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 14px 40px rgba(34, 211, 238, 0.52), 0 0 24px rgba(124, 58, 237, 0.45);
+      filter: brightness(1.08);
+    }
+    .btn-launch:active { transform: translateY(0) scale(.98); }
+    .btn-launch .btn-glow {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(110deg, transparent 25%, rgba(255,255,255,0.32) 50%, transparent 75%);
+      transform: translateX(-120%);
+      animation: sheen 3.2s ease-in-out infinite;
+      pointer-events: none;
+    }
+    @keyframes sheen {
+      0%, 60% { transform: translateX(-120%); }
+      100%    { transform: translateX(120%); }
+    }
+    .nav-cta { padding: 10px 18px; font-size: .85rem; }
+    .hero-cta { padding: 15px 28px; font-size: 1rem; border-radius: 16px; }
+
+    .btn-outline {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 15px 24px;
+      border-radius: 16px;
+      font-size: .95rem;
+      font-weight: 600;
+      text-decoration: none;
+      color: var(--text);
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.16);
+      backdrop-filter: blur(10px);
+      transition: background .2s, border-color .2s, transform .18s;
+    }
+    .btn-outline:hover {
+      background: rgba(255,255,255,0.1);
+      border-color: rgba(34,211,238,0.6);
+      transform: translateY(-2px);
+    }
+
+    /* Hero Layout */
+    .hero {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      gap: clamp(28px, 4vw, 56px);
+      align-items: center;
+      padding: clamp(36px, 6vh, 72px) 0 42px;
+    }
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: .72rem;
+      font-weight: 600;
+      letter-spacing: .06em;
+      color: #a5f3fc;
+      background: rgba(34, 211, 238, 0.1);
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      margin-bottom: 18px;
+    }
+    .hero-title {
+      margin: 0;
+      font-size: clamp(2.15rem, 4.4vw, 3.65rem);
+      font-weight: 900;
+      line-height: 1.08;
+      letter-spacing: -.03em;
+    }
+    .grad-text {
+      background: linear-gradient(95deg, var(--cyan) 0%, #60a5fa 45%, var(--violet) 78%, var(--pink) 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero-desc {
+      margin: 20px 0 28px;
+      font-size: clamp(.95rem, 1.3vw, 1.08rem);
+      color: #a3b2ce;
+      max-width: 560px;
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+    }
+    .hero-metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 34px;
+      padding-top: 24px;
+      border-top: 1px solid rgba(255,255,255,0.08);
+    }
+    .metric b {
+      display: block;
+      font-size: 1.25rem;
+      color: var(--cyan);
+    }
+    .metric span {
+      font-size: .72rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: .05em;
+    }
+
+    /* Holographic Preview Card */
+    .hero-visual { position: relative; }
+    .holo-card {
+      position: relative;
+      border-radius: 24px;
+      padding: 16px;
+      cursor: pointer;
+      background: linear-gradient(155deg, rgba(19, 31, 61, 0.82), rgba(7, 12, 26, 0.9));
+      border: 1px solid rgba(34, 211, 238, 0.28);
+      box-shadow:
+        0 30px 70px rgba(0, 0, 0, 0.55),
+        0 0 60px rgba(34, 211, 238, 0.14),
+        inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(18px);
+      transition: transform .3s ease, border-color .3s ease, box-shadow .3s ease;
+    }
+    .holo-card:hover {
+      transform: translateY(-6px);
+      border-color: rgba(34, 211, 238, 0.72);
+      box-shadow: 0 36px 80px rgba(0, 0, 0, 0.65), 0 0 80px rgba(34, 211, 238, 0.28);
+    }
+    .holo-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 6px 12px;
+      font-size: .72rem;
+      color: var(--muted);
+      border-bottom: 1px solid rgba(255,255,255,0.07);
+    }
+    .win-dots { display: flex; gap: 6px; }
+    .win-dots i { width: 9px; height: 9px; border-radius: 50%; background: rgba(255,255,255,0.18); }
+    .win-dots i:first-child { background: #f87171; }
+    .win-dots i:nth-child(2) { background: #fbbf24; }
+    .win-dots i:nth-child(3) { background: #34d399; }
+    .live-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--green);
+      font-family: var(--mono);
+      font-weight: 700;
+    }
+    .holo-svg { width: 100%; height: auto; display: block; margin-top: 6px; }
+    .h-cable {
+      fill: none;
+      stroke: rgba(52, 211, 153, 0.48);
+      stroke-width: 2.2;
+      stroke-dasharray: 4 7;
+      animation: flow 1.2s linear infinite;
+    }
+    .h-node rect {
+      fill: rgba(13, 23, 46, 0.95);
+      stroke: rgba(103, 232, 249, 0.45);
+      stroke-width: 1.4;
+    }
+    .h-node text {
+      fill: #e2e8f0;
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      text-anchor: middle;
+    }
+    .float-chip {
+      position: absolute;
+      padding: 7px 12px;
+      border-radius: 11px;
+      font-size: .7rem;
+      background: rgba(6, 11, 24, 0.92);
+      border: 1px solid rgba(255,255,255,0.14);
+      box-shadow: 0 12px 28px rgba(0,0,0,0.45);
+      color: #dbeafe;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .chip-1 { top: 58px; left: -16px; animation: bob 4.2s ease-in-out infinite; }
+    .chip-2 { bottom: 26px; right: -14px; animation: bob 4.8s ease-in-out infinite reverse; }
+    @keyframes bob {
+      0%, 100% { transform: translateY(0); }
+      50%      { transform: translateY(-7px); }
+    }
+    .chip-tag {
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: .64rem;
+      font-weight: 700;
+    }
+    .chip-tag.amber { background: rgba(251,191,36,.18); color: var(--amber); }
+    .chip-tag.green { background: rgba(52,211,153,.18); color: var(--green); }
+    .holo-overlay {
+      text-align: center;
+      padding-top: 8px;
+      font-size: .78rem;
+      font-weight: 600;
+      color: var(--cyan);
+      opacity: .85;
+    }
+
+    /* Landing Sections */
+    .land-section { padding: 48px 0 18px; }
+    .sec-head { text-align: center; margin-bottom: 28px; }
+    .sec-kicker {
+      display: inline-block;
+      font-size: .72rem;
+      font-weight: 700;
+      letter-spacing: .16em;
+      color: var(--cyan);
+      margin-bottom: 8px;
+    }
+    .sec-head h2 {
+      margin: 0;
+      font-size: clamp(1.45rem, 2.6vw, 2.15rem);
+      font-weight: 800;
+      letter-spacing: -.02em;
+    }
+
+    /* Protocol Cards */
+    .proto-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .proto-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px 16px;
+      backdrop-filter: blur(12px);
+      transition: transform .22s, border-color .22s, background .22s;
+    }
+    .proto-card:hover {
+      transform: translateY(-4px);
+      border-color: rgba(255,255,255,0.24);
+      background: rgba(255,255,255,0.065);
+    }
+    .proto-dot {
+      display: inline-block;
+      width: 12px; height: 12px;
+      border-radius: 50%;
+      background: var(--c);
+      box-shadow: 0 0 14px var(--c);
+      margin-bottom: 10px;
+    }
+    .proto-card h3 { margin: 0 0 6px; font-size: .95rem; }
+    .proto-card p { margin: 0; font-size: .8rem; color: var(--muted); }
+
+    /* Feature Cards */
+    .feat-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .feat-card {
+      background: linear-gradient(160deg, rgba(255,255,255,0.055), rgba(255,255,255,0.02));
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 22px 20px;
+      backdrop-filter: blur(14px);
+      transition: transform .22s, border-color .22s, box-shadow .22s;
+    }
+    .feat-card:hover {
+      transform: translateY(-5px);
+      border-color: rgba(34,211,238,0.42);
+      box-shadow: 0 20px 44px rgba(0,0,0,0.4);
+    }
+    .feat-ico {
+      width: 46px; height: 46px;
+      border-radius: 14px;
+      display: grid; place-items: center;
+      margin-bottom: 16px;
+    }
+    .feat-ico svg { width: 24px; height: 24px; }
+    .feat-ico.cyan   { background: rgba(34,211,238,.14); color: var(--cyan);   border: 1px solid rgba(34,211,238,.3); }
+    .feat-ico.green  { background: rgba(52,211,153,.14); color: var(--green);  border: 1px solid rgba(52,211,153,.3); }
+    .feat-ico.violet { background: rgba(167,139,250,.14); color: var(--violet); border: 1px solid rgba(167,139,250,.3); }
+    .feat-ico.pink   { background: rgba(244,114,182,.14); color: var(--pink);   border: 1px solid rgba(244,114,182,.3); }
+    .feat-card h3 { margin: 0 0 8px; font-size: 1.02rem; }
+    .feat-card p { margin: 0; font-size: .84rem; color: var(--muted); }
+
+    /* Fleet Grid */
+    .fleet-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .fleet-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 13px 15px;
+      border-radius: 14px;
+      background: rgba(10, 17, 34, 0.72);
+      border: 1px solid var(--border);
+      font-size: .84rem;
+    }
+    .fleet-item b { flex: 1; font-weight: 700; }
+    .fleet-item span.mono:last-child { color: var(--muted); font-size: .74rem; }
+    .port-tag {
+      padding: 3px 8px;
+      border-radius: 8px;
+      font-size: .7rem;
+      font-weight: 700;
+      color: var(--green);
+      background: rgba(52, 211, 153, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+    }
+
+    /* Bottom CTA Banner */
+    .cta-banner {
+      margin-top: 46px;
+      padding: clamp(24px, 4vw, 38px);
+      border-radius: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      background: linear-gradient(135deg, rgba(6, 182, 212, 0.16), rgba(124, 58, 237, 0.18));
+      border: 1px solid rgba(34, 211, 238, 0.32);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+      backdrop-filter: blur(14px);
+    }
+    .cta-banner h2 { margin: 0 0 6px; font-size: clamp(1.3rem, 2.4vw, 1.85rem); }
+    .cta-banner p { margin: 0; color: #b8c5df; font-size: .95rem; }
+
+    /* Home Back Button inside Simulator Header */
+    .btn-home {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 14px;
+      border-radius: 12px;
+      cursor: pointer;
+      color: var(--text);
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--border);
+      font: 600 .82rem var(--sans);
+      transition: background .2s, border-color .2s, transform .15s;
+    }
+    .btn-home svg { width: 16px; height: 16px; }
+    .btn-home:hover {
+      background: rgba(34,211,238,0.14);
+      border-color: rgba(34,211,238,0.5);
+      transform: translateX(-2px);
+    }
+
+    /* =========================================================
+       SIMULATOR VIEW
+       ========================================================= */
+    .top {
+      max-width: 1500px; margin: 0 auto;
+      display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between;
+      padding: 22px 0 14px;
+    }
+    .brand { display: flex; gap: 14px; align-items: center; }
+    .logo {
+      width: 52px; height: 52px; border-radius: 15px; color: var(--cyan);
+      display: grid; place-items: center;
+      background: linear-gradient(145deg, rgba(34,211,238,.2), rgba(124,58,237,.18));
+      border: 1px solid var(--border);
+      box-shadow: 0 0 30px rgba(34,211,238,.25);
+      flex-shrink: 0;
+    }
+    .logo svg { width: 32px; height: 32px; }
+    .brand h1 { margin: 0; font-size: clamp(1.25rem, 2.4vw, 1.7rem); font-weight: 800; letter-spacing: -.02em; }
+    .brand h1 span { background: linear-gradient(90deg, var(--cyan), var(--violet)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .brand p { margin: 2px 0 0; font-size: .82rem; color: var(--muted); }
+    .status { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 7px 14px; border-radius: 999px; font-size: .8rem; color: var(--text);
+      background: var(--panel); border: 1px solid var(--border); backdrop-filter: blur(10px);
+    }
+
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; background: #475569; }
+    .pill .dot, .hero-badge .dot, .live-chip .dot { margin: 0; }
+    .dot.ok { background: var(--green); box-shadow: 0 0 10px var(--green); animation: beat 2s ease-in-out infinite; }
+    .dot.neg { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+    @keyframes beat { 50% { opacity: .55; } }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 20px 50px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.06);
+      padding: 16px 18px 18px;
+    }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+    .card-head h2 { margin: 0; font-size: .95rem; font-weight: 700; letter-spacing: .02em; }
+    .hint { color: var(--muted); font-size: .75rem; }
+
+    .layout {
+      max-width: 1500px; margin: 8px auto 0;
+      display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start;
+    }
+    .side { display: grid; gap: 18px; }
+    .panels {
+      max-width: 1500px; margin: 18px auto 0;
+      display: grid; grid-template-columns: 1fr 1.15fr 1.4fr; gap: 18px;
+    }
+    .how { max-width: 1500px; margin: 18px auto 0; }
+
+    .stage { padding-bottom: 12px; }
+    #net { width: 100%; height: auto; display: block; }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: center; font-size: .75rem; color: var(--muted); padding-top: 4px; }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; box-shadow: 0 0 8px currentColor; }
+    .legend .ring-ok, .legend .ring-drop { background: transparent; box-shadow: none; }
+    .legend .ring-ok { border: 2px solid var(--green); }
+    .legend .ring-drop { border: 2px solid var(--red); }
+    .legend .sep { width: 1px; height: 12px; background: var(--border); }
+
+    /* cables */
+    .cable { stroke: #131d36; stroke-width: 7; fill: none; stroke-linecap: round; }
+    .cable-core { stroke: #2b3e66; stroke-width: 2.2; fill: none; stroke-linecap: round; }
+    .cable-flow { stroke: var(--green); stroke-width: 2.2; fill: none; stroke-dasharray: 3 11; opacity: 0; transition: opacity .6s; animation: flow 1.1s linear infinite; }
+    .cable-flow.up { opacity: .9; }
+    @keyframes flow { to { stroke-dashoffset: -28; } }
+    .speed-pill rect { fill: #0b1325; stroke: rgba(52,211,153,.5); }
+    .speed-pill text { fill: var(--green); font: 600 9px var(--mono); text-anchor: middle; }
+
+    /* switch */
+    .sw-halo { fill: none; stroke: rgba(34,211,238,.2); stroke-width: 2; transition: stroke .2s, filter .2s; }
+    .sw-halo.busy { stroke: rgba(34,211,238,.95); filter: drop-shadow(0 0 12px rgba(34,211,238,.9)); }
+    .sw-body { stroke: rgba(255,255,255,.2); stroke-width: 1.5; }
+    .sw-title { fill: #dbeafe; font: 800 13px var(--sans); letter-spacing: .18em; text-anchor: middle; }
+    .sw-sub { fill: var(--muted); font: 500 8.5px var(--mono); letter-spacing: .12em; text-anchor: middle; }
+    .sw-port-num { fill: #7f90b3; font: 600 10px var(--mono); text-anchor: middle; }
+    .socket { fill: #050a16; stroke: #3b4d75; stroke-width: 1.2; }
+    .sw-led-lbl { fill: var(--muted); font: 600 8px var(--mono); }
+
+    .led { fill: #334155; transition: fill .15s; }
+    .led.up { fill: var(--green); filter: drop-shadow(0 0 4px var(--green)); }
+    .led.act { fill: var(--amber); filter: drop-shadow(0 0 6px var(--amber)); }
+
+    /* devices */
+    .device { cursor: pointer; }
+    .device .card-bg { fill: url(#gCard); stroke: rgba(103,232,249,.35); stroke-width: 1.5; transition: stroke .2s, filter .2s; }
+    .device:hover .card-bg { stroke: rgba(103,232,249,.9); }
+    .device .ring { fill: none; stroke: transparent; stroke-width: 2; stroke-dasharray: 7 6; }
+    .device.sel-from .ring { stroke: var(--cyan); animation: dash 1.2s linear infinite; }
+    .device.sel-to .ring { stroke: var(--pink); animation: dash 1.2s linear infinite reverse; }
+    @keyframes dash { to { stroke-dashoffset: -26; } }
+    .device.hit .card-bg { stroke: var(--green); filter: drop-shadow(0 0 12px rgba(52,211,153,.8)); }
+    .device.drop .card-bg { stroke: var(--red); filter: drop-shadow(0 0 12px rgba(248,113,113,.7)); }
+    .device.ignore .card-bg { stroke: #64748b; }
+    .device .ico { fill: rgba(34,211,238,.12); stroke: #67e8f9; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .device .ico-solid { fill: #67e8f9; stroke: none; }
+    .dev-name { fill: #eaf1ff; font: 700 13px var(--sans); text-anchor: middle; }
+    .dev-ip { fill: var(--muted); font: 500 10.5px var(--mono); text-anchor: middle; }
+
+    .pkt-label { fill: #fff; font: 700 9px var(--mono); text-anchor: middle; paint-order: stroke; stroke: rgba(5,10,22,.9); stroke-width: 3px; }
+
+    .toast { animation: toast 2.6s ease forwards; pointer-events: none; }
+    .toast text { font: 600 11px var(--sans); text-anchor: middle; fill: #f8fafc; }
+    @keyframes toast { 0% { opacity: 0; } 8% { opacity: 1; } 82% { opacity: 1; } 100% { opacity: 0; } }
+
+    .cloud { fill: rgba(167,139,250,.12); stroke: var(--violet); stroke-width: 2; }
+    .cloud-lbl { fill: var(--violet); font: 700 9px var(--mono); letter-spacing: .15em; text-anchor: middle; }
+    .uplink { stroke: var(--violet); stroke-width: 2; stroke-dasharray: 4 8; fill: none; animation: flow 1.4s linear infinite; opacity: .8; }
+
+    /* form */
+    .form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .form .full { grid-column: 1 / -1; }
+    .form label { display: grid; gap: 6px; font-size: .74rem; color: var(--muted); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+    select, input[type="text"] {
+      width: 100%; padding: 10px 12px; border-radius: 12px;
+      background: rgba(5,10,22,.7); color: var(--text);
+      border: 1px solid var(--border); font: 500 .9rem var(--sans); outline: none;
+      transition: border-color .2s, box-shadow .2s;
+    }
+    select:focus, input[type="text"]:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(34,211,238,.18); }
+    select option { background: #0b1325; }
+    .btns { display: flex; gap: 10px; }
+    .btn {
+      flex: 1; cursor: pointer; padding: 10px 14px; border-radius: 12px;
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      font: 600 .84rem var(--sans); transition: transform .12s, background .2s, border-color .2s, box-shadow .2s;
+    }
+    .btn:hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.22); }
+    .btn:active { transform: translateY(1px) scale(.99); }
+    .btn.primary { background: linear-gradient(135deg, #06b6d4, #6366f1); border-color: transparent; box-shadow: 0 8px 24px rgba(6,182,212,.35); }
+    .btn.primary:hover { box-shadow: 0 10px 30px rgba(99,102,241,.5); background: linear-gradient(135deg, #22d3ee, #818cf8); }
+    .btn.on { background: rgba(52,211,153,.18); border-color: rgba(52,211,153,.6); color: #a7f3d0; }
+    .btn.ghost { background: transparent; color: var(--muted); }
+    .btn.tiny { flex: none; padding: 4px 10px; font-size: .72rem; }
+    .speed label { display: flex; justify-content: space-between; }
+    .speed b { color: var(--cyan); font-family: var(--mono); }
+    input[type="range"] { width: 100%; accent-color: var(--cyan); margin-top: 6px; }
+
+    /* stats */
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .stats div { background: rgba(5,10,22,.55); border: 1px solid var(--border); border-radius: 14px; padding: 10px 8px; text-align: center; }
+    .stats b { display: block; font: 700 1.3rem var(--mono); color: var(--cyan); }
+    .stats span { font-size: .66rem; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+
+    /* tables & log */
+    .table-wrap { max-height: 300px; overflow: auto; border-radius: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: .78rem; }
+    th { text-align: left; position: sticky; top: 0; background: #0d1528; color: var(--muted); font-size: .68rem; text-transform: uppercase; letter-spacing: .07em; padding: 8px 10px; z-index: 1; }
+    td { padding: 8px 10px; border-top: 1px solid rgba(255,255,255,.06); white-space: nowrap; }
+    td.mono { font-family: var(--mono); font-size: .74rem; }
+    td.empty { white-space: normal; color: var(--muted); text-align: center; padding: 28px 12px; }
+    tr.flash td { animation: rowflash 1.6s ease; }
+    @keyframes rowflash { 0% { background: rgba(52,211,153,.4); } 100% { background: transparent; } }
+
+    .log { height: 300px; overflow-y: auto; font: 500 .74rem/1.55 var(--mono); background: rgba(3,7,16,.75); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+    .log div { padding: 1px 0; border-left: 2px solid transparent; padding-left: 8px; word-break: break-word; }
+    .log .t { color: #52617f; margin-right: 8px; }
+    .log .info { color: #cbd5e1; border-color: #64748b; }
+    .log .arp { color: var(--amber); border-color: var(--amber); }
+    .log .learn { color: var(--green); border-color: var(--green); }
+    .log .fwd { color: var(--cyan); border-color: var(--cyan); }
+    .log .flood { color: var(--pink); border-color: var(--pink); }
+    .log .ok { color: #86efac; border-color: #86efac; }
+    .log .warn { color: var(--red); border-color: var(--red); }
+    .log .ping { color: var(--violet); border-color: var(--violet); }
+
+    * { scrollbar-width: thin; scrollbar-color: #2b3a5c transparent; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-thumb { background: #2b3a5c; border-radius: 8px; }
+
+    /* how it works */
+    .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+    .steps div { background: rgba(5,10,22,.5); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
+    .steps b { color: var(--cyan); font-size: .85rem; }
+    .steps p { margin: 6px 0 0; color: var(--muted); font-size: .8rem; }
+    .steps em { color: var(--text); font-style: normal; }
+
+    /* footer */
+    .foot { max-width: 1500px; margin: 34px auto 0; padding: 0 0 30px; text-align: center; }
+    .foot-line { height: 1px; background: linear-gradient(90deg, transparent, rgba(34,211,238,.6), rgba(167,139,250,.6), transparent); margin-bottom: 22px; }
+    .foot p { margin: 0; color: var(--muted); font-size: .95rem; letter-spacing: .03em; }
+    .foot strong {
+      font-weight: 800;
+      background: linear-gradient(90deg, var(--cyan), var(--violet), var(--pink));
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+
+    /* responsive */
+    @media (max-width: 1150px) {
+      .hero { grid-template-columns: 1fr; }
+      .proto-grid { grid-template-columns: repeat(3, 1fr); }
+      .feat-grid, .fleet-grid { grid-template-columns: repeat(2, 1fr); }
+      .layout { grid-template-columns: 1fr; }
+      .side { grid-template-columns: 1fr 1fr; }
+      .panels { grid-template-columns: 1fr 1fr; }
+      .log-card { grid-column: 1 / -1; }
+      .steps { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 720px) {
+      .nav-links a { display: none; }
+      .hero-metrics { grid-template-columns: repeat(2, 1fr); }
+      .proto-grid, .feat-grid, .fleet-grid { grid-template-columns: 1fr; }
+      .float-chip { display: none; }
+      .side, .panels, .steps { grid-template-columns: 1fr; }
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      .top { padding-top: 16px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Ambient Background Layers -->
+  <div class="bg-orb orb-a"></div>
+  <div class="bg-orb orb-b"></div>
+  <div class="bg-orb orb-c"></div>
+  <div class="bg-grid"></div>
+
+  <!-- =========================================================
+       VIEW 1: HIGH-GRAPHICS LANDING INTERFACE (SHOWN FIRST)
+       ========================================================= -->
+  <div id="landingView" class="landing-view">
+    <canvas id="heroCanvas" aria-hidden="true"></canvas>
+
+    <!-- Sticky Navigation Bar -->
+    <nav class="land-nav">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 64 64">
+            <path d="M12 20h40M12 44h40M32 20v24" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+            <circle cx="32" cy="32" r="7" fill="#34d399"/>
+          </svg>
+        </div>
+        <div>
+          <span class="nav-title">NetSim <span>Switch Lab</span></span>
+          <span class="nav-sub">Interactive Layer-2 LAN Switch Visualizer</span>
+        </div>
+      </div>
+
+      <div class="nav-links">
+        <a href="#protocols">Protocols</a>
+        <a href="#features">Capabilities</a>
+        <a href="#fleet">Devices</a>
+        <button type="button" class="btn-launch nav-cta" data-open-sim>
+          <span class="btn-glow"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+          <span>Launch Simulator</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="hero-badge">
+          <i class="dot ok"></i>
+          <span>REAL-TIME 8-PORT GIGABIT SWITCH ENGINE</span>
+        </div>
+
+        <h1 class="hero-title">
+          Watch How a <span class="grad-text">Live Network Switch</span> Thinks &amp; Routes Packets
+        </h1>
+
+        <p class="hero-desc">
+          Explore an interactive Local Area Network with 8 connected endpoints, animated 1 Gbps full-duplex cables, live ARP discovery, dynamic MAC address learning, unicast forwarding, and real-time packet telemetry.
+        </p>
+
+        <div class="hero-actions">
+          <button type="button" class="btn-launch hero-cta" data-open-sim>
+            <span class="btn-glow"></span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+            <span>Open Simulator</span>
+          </button>
+          <a href="#features" class="btn-outline">Explore Features</a>
+        </div>
+
+        <div class="hero-metrics">
+          <div class="metric">
+            <b class="mono">8 Ports</b>
+            <span>1 Gbps Full-Duplex</span>
+          </div>
+          <div class="metric">
+            <b class="mono">5 Types</b>
+            <span>Animated Frames</span>
+          </div>
+          <div class="metric">
+            <b class="mono">Live MAC</b>
+            <span>Auto-Learning Table</span>
+          </div>
+          <div class="metric">
+            <b class="mono">0 Delay</b>
+            <span>100% Browser Run</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive Holographic Preview Card -->
+      <div class="hero-visual">
+        <div class="holo-card" data-open-sim title="Click to open the full NetSim Simulator">
+          <div class="holo-top">
+            <div class="win-dots"><i></i><i></i><i></i></div>
+            <span class="mono">NETSIM SW-8 // LIVE PREVIEW</span>
+            <span class="live-chip"><i class="dot ok"></i>READY</span>
+          </div>
+
+          <svg class="holo-svg" viewBox="0 0 540 330" role="img" aria-label="Animated preview of 8 devices connected to an 8-port switch">
+            <defs>
+              <linearGradient id="hSwGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#25396d"/>
+                <stop offset="100%" stop-color="#0d162c"/>
+              </linearGradient>
+              <radialGradient id="hCoreGlow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="rgba(34,211,238,0.28)"/>
+                <stop offset="100%" stop-color="rgba(34,211,238,0)"/>
+              </radialGradient>
+              <filter id="hGlow" x="-80%" y="-80%" width="260%" height="260%">
+                <feGaussianBlur stdDeviation="3.2" result="blur"/>
+                <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
+            </defs>
+
+            <ellipse cx="270" cy="165" rx="190" ry="88" fill="url(#hCoreGlow)"/>
+
+            <!-- Animated Cables (Top 4) -->
+            <path class="h-cable" d="M85,62 C85,105 180,105 180,136"/>
+            <path class="h-cable" d="M208,62 C208,105 240,105 240,136"/>
+            <path class="h-cable" d="M332,62 C332,105 300,105 300,136"/>
+            <path class="h-cable" d="M455,62 C455,105 360,105 360,136"/>
+
+            <!-- Animated Cables (Bottom 4) -->
+            <path class="h-cable" d="M85,268 C85,225 180,225 180,194"/>
+            <path class="h-cable" d="M208,268 C208,225 240,225 240,194"/>
+            <path class="h-cable" d="M332,268 C332,225 300,225 300,194"/>
+            <path class="h-cable" d="M455,268 C455,225 360,225 360,194"/>
+
+            <!-- Central Switch Chassis -->
+            <rect x="135" y="136" width="270" height="58" rx="14" fill="url(#hSwGrad)" stroke="rgba(34,211,238,0.55)" stroke-width="1.6"/>
+            <text x="270" y="163" text-anchor="middle" fill="#e2e8f0" font-family="Inter, sans-serif" font-weight="800" font-size="13" letter-spacing="2.2">NETSIM SW-8</text>
+            <text x="270" y="178" text-anchor="middle" fill="#7dd3fc" font-family="JetBrains Mono, monospace" font-weight="600" font-size="8.5" letter-spacing="1.4">8 x 1000BASE-T GIGABIT</text>
+
+            <!-- Switch Port LEDs -->
+            <circle cx="180" cy="144" r="3" fill="#34d399"/>
+            <circle cx="240" cy="144" r="3" fill="#34d399"/>
+            <circle cx="300" cy="144" r="3" fill="#fbbf24"/>
+            <circle cx="360" cy="144" r="3" fill="#34d399"/>
+            <circle cx="180" cy="186" r="3" fill="#34d399"/>
+            <circle cx="240" cy="186" r="3" fill="#34d399"/>
+            <circle cx="300" cy="186" r="3" fill="#34d399"/>
+            <circle cx="360" cy="186" r="3" fill="#22d3ee"/>
+
+            <!-- Top 4 Nodes -->
+            <g class="h-node" transform="translate(85,42)">
+              <rect x="-44" y="-20" width="88" height="40" rx="11"/>
+              <text y="4">PC-Alpha</text>
+            </g>
+            <g class="h-node" transform="translate(208,42)">
+              <rect x="-44" y="-20" width="88" height="40" rx="11"/>
+              <text y="4">PC-Beta</text>
+            </g>
+            <g class="h-node" transform="translate(332,42)">
+              <rect x="-48" y="-20" width="96" height="40" rx="11"/>
+              <text y="4">Laptop-G</text>
+            </g>
+            <g class="h-node" transform="translate(455,42)">
+              <rect x="-46" y="-20" width="92" height="40" rx="11"/>
+              <text y="4">Phone-D</text>
+            </g>
+
+            <!-- Bottom 4 Nodes -->
+            <g class="h-node" transform="translate(85,288)">
+              <rect x="-48" y="-20" width="96" height="40" rx="11"/>
+              <text y="4">File-Srv</text>
+            </g>
+            <g class="h-node" transform="translate(208,288)">
+              <rect x="-46" y="-20" width="92" height="40" rx="11"/>
+              <text y="4">Printer</text>
+            </g>
+            <g class="h-node" transform="translate(332,288)">
+              <rect x="-44" y="-20" width="88" height="40" rx="11"/>
+              <text y="4">CCTV-Cam</text>
+            </g>
+            <g class="h-node" transform="translate(455,288)">
+              <rect x="-46" y="-20" width="92" height="40" rx="11"/>
+              <text y="4">Gateway</text>
+            </g>
+
+            <!-- Animated Glowing Packets -->
+            <circle r="5.5" fill="#22d3ee" filter="url(#hGlow)">
+              <animateMotion dur="2.1s" repeatCount="indefinite" path="M85,62 C85,105 180,105 180,136"/>
+            </circle>
+            <circle r="5.5" fill="#34d399" filter="url(#hGlow)">
+              <animateMotion dur="2.1s" begin="1.05s" repeatCount="indefinite" path="M180,194 C180,225 85,225 85,268"/>
+            </circle>
+            <circle r="5" fill="#fbbf24" filter="url(#hGlow)">
+              <animateMotion dur="2.6s" begin="0.4s" repeatCount="indefinite" path="M332,62 C332,105 300,105 300,136"/>
+            </circle>
+            <circle r="5" fill="#a78bfa" filter="url(#hGlow)">
+              <animateMotion dur="2.4s" begin="0.8s" repeatCount="indefinite" path="M360,194 C360,225 455,225 455,268"/>
+            </circle>
+            <circle r="4.8" fill="#f472b6" filter="url(#hGlow)">
+              <animateMotion dur="2.8s" begin="1.3s" repeatCount="indefinite" path="M240,194 C240,225 208,225 208,268"/>
+            </circle>
+          </svg>
+
+          <!-- Floating Telemetry Chips -->
+          <div class="float-chip chip-1 mono">
+            <span class="chip-tag amber">ARP</span>
+            <span>Who has 192.168.1.20?</span>
+          </div>
+          <div class="float-chip chip-2 mono">
+            <span class="chip-tag green">LEARN</span>
+            <span>P1 &rarr; AA:BB:CC:00:00:01</span>
+          </div>
+
+          <div class="holo-overlay">Click to Launch Full Interactive Simulator &rarr;</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Protocol Legend Section -->
+    <section id="protocols" class="land-section">
+      <div class="sec-head">
+        <span class="sec-kicker mono">COLOR-CODED PACKET ENGINE</span>
+        <h2>Every Frame Type Visualized in Real Time</h2>
+      </div>
+      <div class="proto-grid">
+        <article class="proto-card">
+          <span class="proto-dot" style="--c:#fbbf24"></span>
+          <h3>ARP Discovery</h3>
+          <p>Broadcasts "Who has IP?" to resolve unknown hardware MAC addresses automatically.</p>
+        </article>
+        <article class="proto-card">
+          <span class="proto-dot" style="--c:#22d3ee"></span>
+          <h3>Data Frames</h3>
+          <p>Carries custom text messages directly across the switch from sender to receiver.</p>
+        </article>
+        <article class="proto-card">
+          <span class="proto-dot" style="--c:#34d399"></span>
+          <h3>ACK Confirm</h3>
+          <p>Destination replies with a green delivery acknowledgement once the payload arrives.</p>
+        </article>
+        <article class="proto-card">
+          <span class="proto-dot" style="--c:#a78bfa"></span>
+          <h3>ICMP Ping</h3>
+          <p>Sends 3 sequential echo requests and displays live round-trip latency in milliseconds.</p>
+        </article>
+        <article class="proto-card">
+          <span class="proto-dot" style="--c:#f472b6"></span>
+          <h3>LAN Broadcast</h3>
+          <p>Targets <span class="mono">FF:FF:FF:FF:FF:FF</span> to flood every connected port simultaneously.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Core Capabilities Section -->
+    <section id="features" class="land-section">
+      <div class="sec-head">
+        <span class="sec-kicker mono">CORE CAPABILITIES</span>
+        <h2>Built for Visual Learning &amp; Live Experimentation</h2>
+      </div>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <div class="feat-ico cyan">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/></svg>
+          </div>
+          <h3>Dynamic MAC Table</h3>
+          <p>Watch the switch inspect incoming frames, learn source MAC-to-port bindings, and flash every newly learned entry.</p>
+        </article>
+
+        <article class="feat-card">
+          <div class="feat-ico green">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          </div>
+          <h3>Smart Unicast vs Flood</h3>
+          <p>Compare unknown-unicast flooding (with NIC discards shown in red) against single-port unicast forwarding.</p>
+        </article>
+
+        <article class="feat-card">
+          <div class="feat-ico violet">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          </div>
+          <h3>Full Playback Control</h3>
+          <p>Adjust packet speed from 0.5x to 3.0x, toggle autonomous LAN traffic, pause mid-flight, or flush the MAC table anytime.</p>
+        </article>
+
+        <article class="feat-card">
+          <div class="feat-ico pink">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          </div>
+          <h3>Live Telemetry &amp; Logs</h3>
+          <p>Track per-port RX/TX frame counters, switch statistics, and timestamped color-coded event logs as traffic flows.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Pre-wired LAN Fleet Section -->
+    <section id="fleet" class="land-section">
+      <div class="sec-head">
+        <span class="sec-kicker mono">PRE-WIRED LAN FLEET</span>
+        <h2>8 Endpoints Connected to NETSIM SW-8</h2>
+      </div>
+      <div class="fleet-grid">
+        <div class="fleet-item"><span class="port-tag mono">P1</span><b>PC-Alpha</b><span class="mono">192.168.1.11</span></div>
+        <div class="fleet-item"><span class="port-tag mono">P2</span><b>PC-Beta</b><span class="mono">192.168.1.12</span></div>
+        <div class="fleet-item"><span class="port-tag mono">P3</span><b>Laptop-Gamma</b><span class="mono">192.168.1.13</span></div>
+        <div class="fleet-item"><span class="port-tag mono">P4</span><b>Phone-Delta</b><span class="mono">192.168.1.14</span></div>
+        <div class="fleet-item"><span class="port-tag mono">P5</span><b>File-Server</b><span class="mono">192.168.1.20</span></div>
+        <div class="fleet-item"><span class="port-tag mono">P6</span><b>Printer-HP</b><span class="mono">192.168.1.30</span></div>
+        <div class="fleet-item"><span class="port-tag mono">P7</span><b>CCTV-Camera</b><span class="mono">192.168.1.40</span></div>
+        <div class="fleet-item"><span class="port-tag mono">P8</span><b>Gateway-Router</b><span class="mono">192.168.1.1</span></div>
+      </div>
+    </section>
+
+    <!-- Bottom CTA Banner -->
+    <section class="cta-banner">
+      <div>
+        <h2>Ready to Power On the Switch?</h2>
+        <p>Boot all 8 Gigabit links and start sending live Ethernet frames in your browser.</p>
+      </div>
+      <button type="button" class="btn-launch hero-cta" data-open-sim>
+        <span class="btn-glow"></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+        <span>Open Simulator Now</span>
+      </button>
+    </section>
+
+    <footer class="foot">
+      <div class="foot-line"></div>
+      <p>Created and Designed By <strong>Abhrajyoti Dutta</strong></p>
+    </footer>
+  </div>
+
+  <!-- =========================================================
+       VIEW 2: FULL NETWORK SWITCH SIMULATOR SYSTEM
+       ========================================================= -->
+  <div id="simulatorView" class="sim-view is-hidden">
+    <header class="top">
+      <div class="brand">
+        <button type="button" id="backHomeBtn" class="btn-home" title="Back to Home Interface">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+          <span>Home</span>
+        </button>
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 64 64"><path d="M12 20h40M12 44h40M32 20v24" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle cx="32" cy="32" r="7" fill="#34d399"/></svg>
+        </div>
+        <div>
+          <h1>NetSim <span>Switch Lab</span></h1>
+          <p>Live network simulator &middot; ARP &middot; MAC learning &middot; Flooding &middot; Unicast forwarding</p>
+        </div>
+      </div>
+      <div class="status">
+        <span class="pill" id="linkPill"><i class="dot neg"></i><b id="linkCount">0/8</b> links up</span>
+        <span class="pill"><i class="dot ok"></i>1 Gbps Full-Duplex</span>
+        <span class="pill mono" id="clock">--:--:--</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="card stage">
+        <div class="card-head">
+          <h2>Network Topology</h2>
+          <span class="hint">Click any device to make it the sender</span>
+        </div>
+        <svg id="net" viewBox="0 0 1000 740" role="img" aria-label="Network topology with one switch connected to eight devices">
+          <defs>
+            <filter id="glow" x="-100%" y="-100%" width="300%" height="300%">
+              <feGaussianBlur stdDeviation="3.2" result="b" />
+              <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+            </filter>
+            <linearGradient id="gSwitch" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#22305a" />
+              <stop offset="1" stop-color="#0d1527" />
+            </linearGradient>
+            <linearGradient id="gCard" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#1a2848" />
+              <stop offset="1" stop-color="#0b1325" />
+            </linearGradient>
+            <radialGradient id="gCenter" cx="50%" cy="50%" r="50%">
+              <stop offset="0" stop-color="rgba(34,211,238,.18)" />
+              <stop offset="1" stop-color="rgba(34,211,238,0)" />
+            </radialGradient>
+          </defs>
+          <ellipse cx="500" cy="370" rx="330" ry="150" fill="url(#gCenter)" />
+          <g id="layerCloud"></g>
+          <g id="layerCables"></g>
+          <g id="layerSwitch"></g>
+          <g id="layerDevices"></g>
+          <g id="layerPackets"></g>
+          <g id="layerToasts"></g>
+        </svg>
+        <div class="legend">
+          <span><i style="background:#fbbf24"></i>ARP</span>
+          <span><i style="background:#22d3ee"></i>Data</span>
+          <span><i style="background:#34d399"></i>ACK</span>
+          <span><i style="background:#a78bfa"></i>Ping</span>
+          <span><i style="background:#f472b6"></i>Broadcast</span>
+          <span class="sep"></span>
+          <span><i class="ring-ok"></i>Accepted</span>
+          <span><i class="ring-drop"></i>NIC discarded</span>
+        </div>
+      </section>
+
+      <aside class="side">
+        <section class="card">
+          <div class="card-head"><h2>Send Traffic</h2></div>
+          <div class="form">
+            <label>From
+              <select id="from"></select>
+            </label>
+            <label>To
+              <select id="to"></select>
+            </label>
+            <label class="full">Message
+              <input id="msg" type="text" maxlength="60" value="Hello from the network!" autocomplete="off" />
+            </label>
+            <div class="btns full">
+              <button id="sendBtn" class="btn primary">Send message</button>
+              <button id="pingBtn" class="btn">Ping</button>
+            </div>
+            <div class="speed full">
+              <label for="speed">Speed <b id="speedVal">1.0x</b></label>
+              <input id="speed" type="range" min="0.5" max="3" step="0.25" value="1" />
+            </div>
+            <div class="btns full">
+              <button id="autoBtn" class="btn">Auto traffic: OFF</button>
+              <button id="pauseBtn" class="btn">Pause</button>
+            </div>
+            <div class="btns full">
+              <button id="flushBtn" class="btn ghost">Flush MAC table</button>
+              <button id="resetBtn" class="btn ghost">Reset switch</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><h2>Switch Statistics</h2></div>
+          <div class="stats">
+            <div><b id="stFrames">0</b><span>Frames in</span></div>
+            <div><b id="stUnicast">0</b><span>Unicast fwd</span></div>
+            <div><b id="stFlood">0</b><span>Floods</span></div>
+            <div><b id="stBcast">0</b><span>Broadcasts</span></div>
+            <div><b id="stMac">0</b><span>MACs learned</span></div>
+            <div><b id="stDrop">0</b><span>NIC discards</span></div>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <section class="panels">
+      <section class="card">
+        <div class="card-head"><h2>MAC Address Table</h2><span class="hint">learned by the switch</span></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Port</th><th>MAC address</th><th>Device</th><th>Frames</th></tr></thead>
+            <tbody id="macBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>Link Status</h2><span class="hint">RX / TX frames</span></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Port</th><th>Device</th><th>IP</th><th>Link</th><th>RX/TX</th></tr></thead>
+            <tbody id="linkBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card log-card">
+        <div class="card-head"><h2>Live Event Log</h2><button id="clearLog" class="btn tiny ghost">Clear</button></div>
+        <div id="log" class="log" aria-live="polite"></div>
+      </section>
+    </section>
+
+    <section class="card how">
+      <div class="card-head"><h2>How the switch thinks</h2></div>
+      <div class="steps">
+        <div><b>1 &middot; Learn</b><p>Every frame that enters a port teaches the switch: <em>"this source MAC lives on this port."</em></p></div>
+        <div><b>2 &middot; Look up</b><p>The switch checks its MAC table for the destination address of the frame.</p></div>
+        <div><b>3a &middot; Forward</b><p>Known destination? The frame goes out of <em>exactly one</em> port, nobody else sees it.</p></div>
+        <div><b>3b &middot; Flood</b><p>Unknown or broadcast (like ARP)? The frame goes out of every other port, and only the owner accepts it.</p></div>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <div class="foot-line"></div>
+      <p>Created and Designed By <strong>Abhrajyoti Dutta</strong></p>
+    </footer>
+  </div>
+
+  <script>
+    /* NetSim - Live Network Switch Simulator + High-Graphics Landing Interface
+     * Created and Designed By Abhrajyoti Dutta
+     */
+    (() => {
+      'use strict';
+
+      function startApp() {
+        const $ = (s) => document.querySelector(s);
+
+        const landingView = $('#landingView');
+        const simulatorView = $('#simulatorView');
+        const backHomeBtn = $('#backHomeBtn');
+        const canvas = $('#heroCanvas');
+        const ctx = canvas ? canvas.getContext('2d') : null;
+
+        if (!landingView || !simulatorView) return;
+
+        landingView.classList.remove('is-hidden');
+        landingView.style.display = '';
+        simulatorView.classList.add('is-hidden');
+        simulatorView.style.display = 'none';
+
+        /* =========================================================
+           1. LANDING CANVAS (INTERACTIVE PARTICLE NETWORK MESH)
+           ========================================================= */
+        let meshRunning = true;
+        let meshRaf = null;
+        let nodes = [];
+        let pulses = [];
+        const mouse = { x: -9999, y: -9999 };
+        const PALETTE = ['#22d3ee', '#34d399', '#a78bfa', '#fbbf24', '#f472b6'];
+
+        function resizeCanvas() {
+          if (!canvas || !ctx) return;
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          canvas.width = window.innerWidth * dpr;
+          canvas.height = window.innerHeight * dpr;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+          const count = Math.min(62, Math.max(24, Math.floor((window.innerWidth * window.innerHeight) / 22000)));
+          nodes = Array.from({ length: count }, () => ({
+            x: Math.random() * window.innerWidth,
+            y: Math.random() * window.innerHeight,
+            vx: (Math.random() - 0.5) * 0.45,
+            vy: (Math.random() - 0.5) * 0.45,
+            r: 1.8 + Math.random() * 1.8,
+            color: PALETTE[Math.floor(Math.random() * PALETTE.length)],
+          }));
+        }
+
+        function drawMesh() {
+          if (!meshRunning || !ctx) return;
+          const w = window.innerWidth;
+          const h = window.innerHeight;
+          ctx.clearRect(0, 0, w, h);
+
+          for (let i = 0; i < nodes.length; i++) {
+            const a = nodes[i];
+            a.x += a.vx;
+            a.y += a.vy;
+            if (a.x < 0 || a.x > w) a.vx *= -1;
+            if (a.y < 0 || a.y > h) a.vy *= -1;
+
+            for (let j = i + 1; j < nodes.length; j++) {
+              const b = nodes[j];
+              const dist = Math.hypot(a.x - b.x, a.y - b.y);
+              if (dist < 155) {
+                const alpha = (1 - dist / 155) * 0.22;
+                ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(3)})`;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(a.x, a.y);
+                ctx.lineTo(b.x, b.y);
+                ctx.stroke();
+
+                if (pulses.length < 18 && Math.random() < 0.0012) {
+                  pulses.push({ a, b, t: 0, speed: 0.012 + Math.random() * 0.015, color: a.color });
+                }
+              }
+            }
+
+            const md = Math.hypot(a.x - mouse.x, a.y - mouse.y);
+            if (md < 170) {
+              ctx.strokeStyle = `rgba(167, 139, 250, ${((1 - md / 170) * 0.35).toFixed(3)})`;
+              ctx.lineWidth = 1.1;
+              ctx.beginPath();
+              ctx.moveTo(a.x, a.y);
+              ctx.lineTo(mouse.x, mouse.y);
+              ctx.stroke();
+            }
+
+            ctx.fillStyle = a.color;
+            ctx.beginPath();
+            ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          for (let i = pulses.length - 1; i >= 0; i--) {
+            const p = pulses[i];
+            p.t += p.speed;
+            if (p.t >= 1) {
+              pulses.splice(i, 1);
+              continue;
+            }
+            const px = p.a.x + (p.b.x - p.a.x) * p.t;
+            const py = p.a.y + (p.b.y - p.a.y) * p.t;
+            ctx.save();
+            ctx.shadowBlur = 12;
+            ctx.shadowColor = p.color;
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(px, py, 2.8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          meshRaf = requestAnimationFrame(drawMesh);
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        window.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; });
+        window.addEventListener('mouseleave', () => { mouse.x = -9999; mouse.y = -9999; });
+
+        if (canvas && ctx) {
+          resizeCanvas();
+          drawMesh();
+        }
+
+        /* =========================================================
+           2. VIEW SWITCHER (LANDING <-> FULL SIMULATOR)
+           ========================================================= */
+        let simInitialized = false;
+
+        function openSimulator() {
+          meshRunning = false;
+          if (meshRaf) cancelAnimationFrame(meshRaf);
+
+          landingView.classList.add('is-hidden');
+          landingView.style.display = 'none';
+          simulatorView.classList.remove('is-hidden');
+          simulatorView.style.display = 'block';
+          void simulatorView.offsetWidth;
+          window.scrollTo(0, 0);
+
+          if (!simInitialized) {
+            simInitialized = true;
+            requestAnimationFrame(() => initSimulator());
+          }
+        }
+
+        function backToHome() {
+          simulatorView.classList.add('is-hidden');
+          simulatorView.style.display = 'none';
+          landingView.classList.remove('is-hidden');
+          landingView.style.display = '';
+          window.scrollTo(0, 0);
+
+          if (canvas && ctx && !meshRunning) {
+            meshRunning = true;
+            resizeCanvas();
+            drawMesh();
+          }
+        }
+
+        document.addEventListener('click', (e) => {
+          if (e.target.closest('[data-open-sim]')) {
+            e.preventDefault();
+            openSimulator();
+          }
+        });
+        if (backHomeBtn) backHomeBtn.addEventListener('click', backToHome);
+
+        /* =========================================================
+           3. FULL NETSIM SWITCH SIMULATOR ENGINE
+           ========================================================= */
+        const NS = 'http://www.w3.org/2000/svg';
+        const el = (name, attrs = {}, parent) => {
+          const e = document.createElementNS(NS, name);
+          for (const k in attrs) e.setAttribute(k, attrs[k]);
+          if (parent) parent.appendChild(e);
+          return e;
+        };
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const pad = (n) => String(n).padStart(2, '0');
+        const timeStr = () => {
+          const d = new Date();
+          return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+        };
+        const pulse = (node, cls = 'act', ms = 380) => {
+          if (!node) return;
+          node.classList.add(cls);
+          clearTimeout(node['_t' + cls]);
+          node['_t' + cls] = setTimeout(() => node.classList.remove(cls), ms);
+        };
+
+        const BCAST = 'FF:FF:FF:FF:FF:FF';
+        const SW = { x: 270, y: 325, w: 460, h: 90 };
+        const PORT_X = [335, 445, 555, 665];
+        const BASE_MS = 1100;
+
+        const COLORS = { ARP: '#fbbf24', DATA: '#22d3ee', ACK: '#34d399', ICMP: '#a78bfa', BCAST: '#f472b6' };
+        const KIND = { ARP_REQ: 'ARP', ARP_REP: 'ARP', DATA: 'DATA', ACK: 'ACK', ICMP_REQ: 'ICMP', ICMP_REP: 'ICMP', BCAST: 'BCAST' };
+        const LABEL = { ARP_REQ: 'ARP?', ARP_REP: 'ARP!', DATA: 'DATA', ACK: 'ACK', ICMP_REQ: 'PING', ICMP_REP: 'PONG', BCAST: 'BCAST' };
+
+        const DEVICES = [
+          { name: 'PC-Alpha',       type: 'pc',      ip: '192.168.1.11', x: 175, y: 135, top: true },
+          { name: 'PC-Beta',        type: 'pc',      ip: '192.168.1.12', x: 400, y: 135, top: true },
+          { name: 'Laptop-Gamma',   type: 'laptop',  ip: '192.168.1.13', x: 600, y: 135, top: true },
+          { name: 'Phone-Delta',    type: 'phone',   ip: '192.168.1.14', x: 825, y: 135, top: true },
+          { name: 'File-Server',    type: 'server',  ip: '192.168.1.20', x: 175, y: 605, top: false },
+          { name: 'Printer-HP',     type: 'printer', ip: '192.168.1.30', x: 400, y: 605, top: false },
+          { name: 'CCTV-Camera',    type: 'camera',  ip: '192.168.1.40', x: 600, y: 605, top: false },
+          { name: 'Gateway-Router', type: 'router',  ip: '192.168.1.1',  x: 825, y: 605, top: false },
+        ];
+        DEVICES.forEach((d, i) => {
+          d.id = i + 1;
+          d.port = i + 1;
+          d.mac = `AA:BB:CC:00:00:${pad((i + 1).toString(16).toUpperCase())}`;
+          d.arp = {};
+          d.up = false;
+          d.rx = 0;
+          d.tx = 0;
+        });
+        const byPort = (p) => DEVICES[p - 1];
+        const byId = (id) => DEVICES.find((d) => d.id === Number(id));
+        const byMac = (m) => DEVICES.find((d) => d.mac === m);
+
+        const state = {
+          from: 1,
+          to: 5,
+          speed: 1,
+          paused: false,
+          auto: false,
+          autoTimer: null,
+          ready: false,
+          seq: 0,
+        };
+        const macTable = new Map();
+        const stats = { frames: 0, unicast: 0, flood: 0, bcast: 0, drop: 0 };
+
+        const ICONS = {
+          pc: `<rect class="ico" x="-22" y="-22" width="44" height="29" rx="4"/><path class="ico" d="M-5 7h10v8h-10zM-14 15h28v4h-28z"/><circle class="ico-solid" cx="0" cy="-8" r="2.5"/>`,
+          laptop: `<rect class="ico" x="-19" y="-20" width="38" height="26" rx="3"/><path class="ico" d="M-26 10h52l-6 8h-40z"/><circle class="ico-solid" cx="0" cy="-7" r="2.5"/>`,
+          phone: `<rect class="ico" x="-13" y="-23" width="26" height="46" rx="6"/><path class="ico" d="M-5 -17h10"/><circle class="ico-solid" cx="0" cy="16" r="2.5"/>`,
+          server: `<rect class="ico" x="-22" y="-23" width="44" height="13" rx="3"/><rect class="ico" x="-22" y="-6" width="44" height="13" rx="3"/><rect class="ico" x="-22" y="11" width="44" height="13" rx="3"/><circle class="ico-solid" cx="-14" cy="-16.5" r="2"/><circle class="ico-solid" cx="-14" cy="0.5" r="2"/><circle class="ico-solid" cx="-14" cy="17.5" r="2"/><path class="ico" d="M2 -16.5h14M2 0.5h14M2 17.5h14"/>`,
+          printer: `<rect class="ico" x="-12" y="-22" width="24" height="14" rx="2"/><rect class="ico" x="-24" y="-8" width="48" height="22" rx="5"/><rect class="ico" x="-12" y="6" width="24" height="16" rx="2" style="fill:rgba(255,255,255,.2)"/><circle class="ico-solid" cx="17" cy="-1" r="2"/>`,
+          camera: `<rect class="ico" x="-24" y="-14" width="36" height="26" rx="5"/><path class="ico" d="M12 -4l14 -8v28l-14 -8z"/><circle class="ico" cx="-6" cy="-1" r="8"/><circle class="ico-solid" cx="-6" cy="-1" r="3"/>`,
+          router: `<rect class="ico" x="-26" y="2" width="52" height="16" rx="5"/><path class="ico" d="M-17 2l-5 -20M17 2l5 -20M0 2v-14"/><circle class="ico-solid" cx="-14" cy="10" r="2"/><circle class="ico-solid" cx="-6" cy="10" r="2"/><circle class="ico-solid" cx="2" cy="10" r="2"/>`,
+        };
+
+        const gCables = $('#layerCables');
+        const gSwitch = $('#layerSwitch');
+        const gDevices = $('#layerDevices');
+        const gPackets = $('#layerPackets');
+        const gToasts = $('#layerToasts');
+        const gCloud = $('#layerCloud');
+        const logBox = $('#log');
+        const portLeds = {};
+        let swHalo;
+
+        function buildSwitch() {
+          swHalo = el('rect', { x: SW.x - 7, y: SW.y - 7, width: SW.w + 14, height: SW.h + 14, rx: 22, class: 'sw-halo' }, gSwitch);
+          el('rect', { x: SW.x, y: SW.y, width: SW.w, height: SW.h, rx: 16, fill: 'url(#gSwitch)', class: 'sw-body' }, gSwitch);
+          el('text', { x: SW.x + SW.w / 2, y: SW.y + 51, class: 'sw-title' }, gSwitch).textContent = 'NETSIM SW-8';
+          el('text', { x: SW.x + SW.w / 2, y: SW.y + 64, class: 'sw-sub' }, gSwitch).textContent = '8 x GIGABIT';
+
+          el('circle', { cx: SW.x + 26, cy: SW.y + 38, r: 3.5, class: 'led up' }, gSwitch);
+          el('text', { x: SW.x + 36, y: SW.y + 41, class: 'sw-led-lbl' }, gSwitch).textContent = 'PWR';
+          el('circle', { cx: SW.x + 26, cy: SW.y + 54, r: 3.5, class: 'led up' }, gSwitch);
+          el('text', { x: SW.x + 36, y: SW.y + 57, class: 'sw-led-lbl' }, gSwitch).textContent = 'SYS';
+
+          DEVICES.forEach((d, i) => {
+            const top = i < 4;
+            const px = PORT_X[i % 4];
+            const sy = top ? SW.y + 7 : SW.y + SW.h - 21;
+            el('rect', { x: px - 12, y: sy, width: 24, height: 14, rx: 3, class: 'socket' }, gSwitch);
+            portLeds[d.port] = el('circle', { cx: px + 19, cy: sy + 7, r: 3.5, class: 'led' }, gSwitch);
+            el('text', { x: px, y: top ? SW.y + 34 : SW.y + SW.h - 27, class: 'sw-port-num' }, gSwitch).textContent = String(d.port);
+          });
+        }
+
+        function buildDevices() {
+          DEVICES.forEach((d, i) => {
+            d.px = PORT_X[i % 4];
+            d.py = d.top ? SW.y : SW.y + SW.h;
+            const startY = d.top ? d.y + 44 : d.y - 44;
+            const midY = (startY + d.py) / 2;
+            const dPath = `M${d.x},${startY} C${d.x},${midY} ${d.px},${midY} ${d.px},${d.py}`;
+
+            const cg = el('g', {}, gCables);
+            d.cable = el('path', { d: dPath, class: 'cable' }, cg);
+            el('path', { d: dPath, class: 'cable-core' }, cg);
+            d.flow = el('path', { d: dPath, class: 'cable-flow' }, cg);
+
+            const len = d.cable.getTotalLength();
+            const mid = len > 0
+              ? d.cable.getPointAtLength(len * 0.5)
+              : { x: (d.x + d.px) / 2, y: midY };
+
+            const pill = el('g', { class: 'speed-pill', transform: `translate(${mid.x},${mid.y})` }, cg);
+            el('rect', { x: -17, y: -8, width: 34, height: 16, rx: 8 }, pill);
+            const pt = el('text', { y: 3 }, pill);
+            pt.textContent = '1 Gbps';
+            pt.setAttribute('font-size', '8');
+
+            const g = el('g', { class: 'device', transform: `translate(${d.x},${d.y})`, tabindex: '0' }, gDevices);
+            el('rect', { x: -50, y: -50, width: 100, height: 100, rx: 22, class: 'ring' }, g);
+            el('rect', { x: -43, y: -43, width: 86, height: 86, rx: 18, class: 'card-bg' }, g);
+            const ic = el('g', { transform: 'translate(0,-1)' }, g);
+            ic.innerHTML = ICONS[d.type];
+            d.nic = el('circle', { cx: 32, cy: -32, r: 4, class: 'led' }, g);
+            const ny = d.top ? -66 : 66;
+            const iy = d.top ? -51 : 81;
+            el('text', { y: ny, class: 'dev-name' }, g).textContent = d.name;
+            el('text', { y: iy, class: 'dev-ip' }, g).textContent = d.ip;
+            g.addEventListener('click', () => setFrom(d.id));
+            g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFrom(d.id); } });
+            d.g = g;
+          });
+
+          const r = byPort(8);
+          el('path', { d: `M${r.x + 44},${r.y} L928,${r.y}`, class: 'uplink' }, gCloud);
+          const cl = el('g', { transform: `translate(950,${r.y - 4}) scale(.85)` }, gCloud);
+          el('path', { d: 'M-28,12 H26 a14,14 0 0 0 2,-28 a20,20 0 0 0 -38,-6 a16,16 0 0 0 -18,12 a11,11 0 0 0 4,22 z', class: 'cloud' }, cl);
+          el('text', { x: 950, y: r.y + 30, class: 'cloud-lbl' }, gCloud).textContent = 'INTERNET';
+        }
+
+        /* ---------- packet animation ---------- */
+        const active = new Set();
+        let lastT = performance.now();
+        function tick(now) {
+          const dt = state.paused ? 0 : Math.min(now - lastT, 60);
+          lastT = now;
+          for (const p of [...active]) if (p.step(dt)) active.delete(p);
+          requestAnimationFrame(tick);
+        }
+
+        function movePacket(dev, dir, color, label) {
+          return new Promise((resolve) => {
+            const path = dev.cable;
+            const len = path.getTotalLength();
+            const g = el('g', {}, gPackets);
+            const trail = [];
+            for (let k = 3; k >= 1; k--) trail.push(el('circle', { r: 7 - k * 1.4, fill: color, opacity: 0.55 - k * 0.13 }, g));
+            const head = el('circle', { r: 7.5, fill: color, filter: 'url(#glow)' }, g);
+            const txt = el('text', { class: 'pkt-label' }, g);
+            txt.textContent = label;
+            let t = 0;
+            const at = (u) => {
+              const c = Math.max(0, Math.min(1, u));
+              return path.getPointAtLength(len * (dir === 'up' ? c : 1 - c));
+            };
+            const obj = {
+              step(dt) {
+                t += (dt * state.speed) / BASE_MS;
+                if (t >= 1) { g.remove(); resolve(); return true; }
+                const p = at(t);
+                head.setAttribute('cx', p.x); head.setAttribute('cy', p.y);
+                trail.forEach((c, i) => {
+                  const q = at(t - (trail.length - i) * 0.028);
+                  c.setAttribute('cx', q.x); c.setAttribute('cy', q.y);
+                });
+                txt.setAttribute('x', p.x); txt.setAttribute('y', p.y - 12);
+                return false;
+              },
+            };
+            obj.step(0);
+            active.add(obj);
+          });
+        }
+
+        /* ---------- UI: logging, tables, stats ---------- */
+        function log(msg, kind = 'info') {
+          const row = document.createElement('div');
+          row.className = kind;
+          const t = document.createElement('span');
+          t.className = 't';
+          t.textContent = timeStr();
+          const m = document.createElement('span');
+          m.textContent = msg;
+          row.append(t, m);
+          logBox.appendChild(row);
+          while (logBox.children.length > 250) logBox.removeChild(logBox.firstChild);
+          logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        function renderMac(flashMac) {
+          const rows = [...macTable.entries()].sort((a, b) => a[1].port - b[1].port);
+          $('#macBody').innerHTML = rows.length
+            ? rows.map(([mac, e]) => `<tr class="${mac === flashMac ? 'flash' : ''}"><td>${e.port}</td><td class="mono">${mac}</td><td>${byMac(mac).name}</td><td class="mono">${e.hits}</td></tr>`).join('')
+            : '<tr><td colspan="4" class="empty">Table is empty. Send a message and watch the switch learn!</td></tr>';
+          $('#stMac').textContent = macTable.size;
+        }
+
+        function renderLinks() {
+          const up = DEVICES.filter((d) => d.up).length;
+          $('#linkBody').innerHTML = DEVICES.map((d) =>
+            `<tr><td>${d.port}</td><td>${d.name}</td><td class="mono">${d.ip}</td><td><span class="dot ${d.up ? 'ok' : 'neg'}"></span>${d.up ? 'UP &middot; 1 Gbps FD' : 'Negotiating...'}</td><td class="mono">${d.rx}/${d.tx}</td></tr>`
+          ).join('');
+          $('#linkCount').textContent = `${up}/8`;
+          const pillDot = $('#linkPill .dot');
+          if (pillDot) pillDot.className = 'dot ' + (up === 8 ? 'ok' : 'neg');
+        }
+
+        function renderStats() {
+          $('#stFrames').textContent = stats.frames;
+          $('#stUnicast').textContent = stats.unicast;
+          $('#stFlood').textContent = stats.flood;
+          $('#stBcast').textContent = stats.bcast;
+          $('#stDrop').textContent = stats.drop;
+          $('#stMac').textContent = macTable.size;
+        }
+
+        function toast(dev, text, color = '#34d399') {
+          const shown = text.length > 30 ? text.slice(0, 29) + '...' : text;
+          const w = shown.length * 6.4 + 26;
+          const cy = dev.top ? dev.y - 100 : dev.y + 118;
+          const g = el('g', { class: 'toast', transform: `translate(${dev.x},${cy})` }, gToasts);
+          el('rect', { x: -w / 2, y: -13, width: w, height: 26, rx: 13, fill: 'rgba(8,14,28,.95)', stroke: color, 'stroke-width': 1.5 }, g);
+          el('text', { y: 4 }, g).textContent = shown;
+          setTimeout(() => g.remove(), 2700);
+        }
+
+        function flashDev(dev, cls, ms = 700) {
+          pulse(dev.g, cls, ms);
+        }
+
+        /* ---------- switch & device logic ---------- */
+        async function transmit(dev, frame) {
+          state.seq += 1;
+          pulse(dev.nic);
+          dev.tx += 1;
+          renderLinks();
+          await movePacket(dev, 'up', COLORS[KIND[frame.type]], LABEL[frame.type]);
+          await switchProcess(dev, frame);
+        }
+
+        async function switchProcess(srcDev, frame) {
+          const inPort = srcDev.port;
+          pulse(portLeds[inPort]);
+          pulse(swHalo, 'busy', 500);
+          stats.frames += 1;
+
+          const known = macTable.get(frame.src);
+          if (!known) {
+            macTable.set(frame.src, { port: inPort, hits: 1 });
+            log(`LEARN: ${frame.src} is on Port ${inPort} (${srcDev.name})`, 'learn');
+            renderMac(frame.src);
+          } else {
+            known.hits += 1;
+            renderMac();
+          }
+
+          const others = DEVICES.filter((d) => d.port !== inPort).map((d) => d.port);
+          let targets;
+          if (frame.dst === BCAST) {
+            stats.bcast += 1;
+            targets = others;
+            log(`BROADCAST from Port ${inPort}: flooding to all other ports`, 'flood');
+          } else {
+            const entry = macTable.get(frame.dst);
+            if (entry && entry.port !== inPort) {
+              stats.unicast += 1;
+              targets = [entry.port];
+              log(`FORWARD: ${frame.dst} is on Port ${entry.port}, sent only there`, 'fwd');
+            } else {
+              stats.flood += 1;
+              targets = others;
+              log(`FLOOD: ${frame.dst} is unknown, copying to ${others.length} ports (only its owner will accept)`, 'flood');
+            }
+          }
+          renderStats();
+          await Promise.all(targets.map((p) => deliver(byPort(p), frame)));
+        }
+
+        async function deliver(dev, frame) {
+          pulse(portLeds[dev.port]);
+          await movePacket(dev, 'down', COLORS[KIND[frame.type]], LABEL[frame.type]);
+          pulse(dev.nic);
+          dev.rx += 1;
+          renderLinks();
+          if (frame.dst !== BCAST && frame.dst !== dev.mac) {
+            stats.drop += 1;
+            renderStats();
+            flashDev(dev, 'drop');
+            return;
+          }
+          await receive(dev, frame);
+        }
+
+        async function receive(dev, frame) {
+          const p = frame.payload || {};
+          switch (frame.type) {
+            case 'ARP_REQ': {
+              if (p.tip === dev.ip) {
+                dev.arp[p.sip] = frame.src;
+                flashDev(dev, 'hit', 900);
+                toast(dev, "That's me! Replying...", COLORS.ARP);
+                log(`${dev.name}: "${p.tip} is me", sending ARP reply (unicast)`, 'arp');
+                await transmit(dev, { type: 'ARP_REP', src: dev.mac, dst: frame.src, payload: { sip: dev.ip } });
+              } else {
+                flashDev(dev, 'ignore');
+              }
+              break;
+            }
+            case 'ARP_REP': {
+              dev.arp[p.sip] = frame.src;
+              flashDev(dev, 'hit', 900);
+              toast(dev, `${p.sip} = ${frame.src.slice(-5)}`, COLORS.ARP);
+              log(`${dev.name}: ARP resolved ${p.sip} -> ${frame.src}`, 'arp');
+              break;
+            }
+            case 'DATA': {
+              flashDev(dev, 'hit', 900);
+              toast(dev, `Msg: ${p.text}`, COLORS.DATA);
+              log(`${dev.name} received "${p.text}" from ${byMac(frame.src).name}`, 'ok');
+              await transmit(dev, { type: 'ACK', src: dev.mac, dst: frame.src, payload: {} });
+              break;
+            }
+            case 'BCAST': {
+              flashDev(dev, 'hit', 900);
+              toast(dev, `Broadcast: ${p.text}`, COLORS.BCAST);
+              break;
+            }
+            case 'ACK': {
+              flashDev(dev, 'hit', 900);
+              toast(dev, 'Delivered \u2713', COLORS.ACK);
+              log(`${dev.name}: delivery confirmed by ${byMac(frame.src).name}`, 'ok');
+              break;
+            }
+            case 'ICMP_REQ': {
+              flashDev(dev, 'hit', 700);
+              await transmit(dev, { type: 'ICMP_REP', src: dev.mac, dst: frame.src, payload: { n: p.n } });
+              break;
+            }
+            case 'ICMP_REP': {
+              flashDev(dev, 'hit', 700);
+              const ms = (0.3 + Math.random() * 0.9).toFixed(2);
+              const target = byMac(frame.src);
+              toast(dev, `Reply ${ms} ms`, COLORS.ICMP);
+              log(`Reply from ${target.ip}: bytes=32 time=${ms}ms TTL=64 (seq ${p.n})`, 'ping');
+              break;
+            }
+            default:
+          }
+        }
+
+        /* ---------- user actions ---------- */
+        async function resolve(from, to) {
+          if (from.arp[to.ip]) {
+            log(`${from.name}: ARP cache hit for ${to.ip}, skipping ARP`, 'info');
+            return;
+          }
+          log(`${from.name}: who has ${to.ip}? (ARP request, broadcast)`, 'arp');
+          await transmit(from, { type: 'ARP_REQ', src: from.mac, dst: BCAST, payload: { sip: from.ip, tip: to.ip } });
+        }
+
+        async function sendMessage(from, to, text) {
+          log(`${from.name} -> ${to.name}: "${text}"`, 'info');
+          await resolve(from, to);
+          const dstMac = from.arp[to.ip];
+          if (!dstMac) return;
+          await transmit(from, { type: 'DATA', src: from.mac, dst: dstMac, payload: { text } });
+        }
+
+        async function broadcastMessage(from, text) {
+          log(`${from.name} -> EVERYONE: "${text}"`, 'info');
+          await transmit(from, { type: 'BCAST', src: from.mac, dst: BCAST, payload: { text } });
+        }
+
+        async function ping(from, to) {
+          log(`PING ${to.ip} from ${from.name} (${from.ip})`, 'ping');
+          await resolve(from, to);
+          const dstMac = from.arp[to.ip];
+          if (!dstMac) return;
+          for (let n = 1; n <= 3; n++) {
+            await transmit(from, { type: 'ICMP_REQ', src: from.mac, dst: dstMac, payload: { n } });
+            await sleep(250 / state.speed);
+          }
+        }
+
+        function guard() {
+          if (!state.ready) {
+            log('Switch is still booting, please wait a moment...', 'warn');
+            return false;
+          }
+          return true;
+        }
+
+        function onSend() {
+          if (!guard()) return;
+          const from = byId(state.from);
+          const text = $('#msg').value.trim() || 'Hello!';
+          if ($('#to').value === 'all') return broadcastMessage(from, text);
+          const to = byId($('#to').value);
+          if (to.id === from.id) return log('Pick a different destination device.', 'warn');
+          return sendMessage(from, to, text);
+        }
+
+        function onPing() {
+          if (!guard()) return;
+          const from = byId(state.from);
+          if ($('#to').value === 'all') return log('Ping needs one destination device, not broadcast.', 'warn');
+          const to = byId($('#to').value);
+          if (to.id === from.id) return log('Pick a different destination device.', 'warn');
+          return ping(from, to);
+        }
+
+        /* ---------- selects & rings ---------- */
+        function refreshRings() {
+          DEVICES.forEach((d) => {
+            d.g.classList.toggle('sel-from', d.id === state.from);
+            d.g.classList.toggle('sel-to', String(d.id) === String(state.to));
+          });
+        }
+        function setFrom(id) {
+          state.from = id;
+          $('#from').value = id;
+          if (String($('#to').value) === String(id)) {
+            const next = DEVICES.find((d) => d.id !== id);
+            $('#to').value = next.id;
+            state.to = next.id;
+          }
+          refreshRings();
+        }
+        function populateSelects() {
+          const f = $('#from');
+          const t = $('#to');
+          f.innerHTML = DEVICES.map((d) => `<option value="${d.id}">${d.name}</option>`).join('');
+          t.innerHTML = DEVICES.map((d) => `<option value="${d.id}">${d.name}</option>`).join('') + '<option value="all">Everyone (broadcast)</option>';
+          f.value = state.from;
+          t.value = state.to;
+          f.addEventListener('change', () => setFrom(Number(f.value)));
+          t.addEventListener('change', () => {
+            state.to = t.value;
+            if (t.value !== 'all' && Number(t.value) === state.from) {
+              const next = DEVICES.find((d) => d.id !== state.from);
+              state.from = next.id;
+              f.value = next.id;
+            }
+            refreshRings();
+          });
+        }
+
+        /* ---------- auto traffic ---------- */
+        const PHRASES = ['Hi there!', 'Meeting at 5?', 'Print this please', 'Backup done', 'Ping check', 'Status OK', 'New file ready', 'Hello, network!', 'Sync complete', 'Good morning'];
+        function autoLoop() {
+          if (!state.auto) return;
+          if (state.ready && !state.paused) {
+            const a = DEVICES[Math.floor(Math.random() * DEVICES.length)];
+            let b = a;
+            while (b === a) b = DEVICES[Math.floor(Math.random() * DEVICES.length)];
+            const text = PHRASES[Math.floor(Math.random() * PHRASES.length)];
+            const r = Math.random();
+            if (r < 0.12) broadcastMessage(a, text);
+            else if (r < 0.28) ping(a, b);
+            else sendMessage(a, b, text);
+          }
+          state.autoTimer = setTimeout(autoLoop, (3200 + Math.random() * 1500) / state.speed);
+        }
+
+        /* ---------- controls ---------- */
+        function wireControls() {
+          $('#sendBtn').addEventListener('click', onSend);
+          $('#pingBtn').addEventListener('click', onPing);
+          $('#msg').addEventListener('keydown', (e) => { if (e.key === 'Enter') onSend(); });
+
+          $('#speed').addEventListener('input', (e) => {
+            state.speed = Number(e.target.value);
+            $('#speedVal').textContent = state.speed.toFixed(1) + 'x';
+          });
+
+          $('#autoBtn').addEventListener('click', (e) => {
+            state.auto = !state.auto;
+            e.currentTarget.textContent = 'Auto traffic: ' + (state.auto ? 'ON' : 'OFF');
+            e.currentTarget.classList.toggle('on', state.auto);
+            clearTimeout(state.autoTimer);
+            if (state.auto) { log('Auto traffic enabled.', 'info'); autoLoop(); } else log('Auto traffic stopped.', 'info');
+          });
+
+          $('#pauseBtn').addEventListener('click', (e) => {
+            state.paused = !state.paused;
+            e.currentTarget.textContent = state.paused ? 'Resume' : 'Pause';
+            e.currentTarget.classList.toggle('on', state.paused);
+            log(state.paused ? 'Simulation paused.' : 'Simulation resumed.', 'info');
+          });
+
+          $('#flushBtn').addEventListener('click', () => {
+            macTable.clear();
+            renderMac();
+            log('MAC table flushed. The switch will flood until it learns again.', 'warn');
+          });
+
+          $('#resetBtn').addEventListener('click', () => {
+            macTable.clear();
+            DEVICES.forEach((d) => { d.arp = {}; d.rx = 0; d.tx = 0; });
+            Object.keys(stats).forEach((k) => { stats[k] = 0; });
+            renderMac(); renderLinks(); renderStats();
+            log('Switch reset: MAC table, ARP caches and counters cleared.', 'warn');
+          });
+
+          $('#clearLog').addEventListener('click', () => { logBox.innerHTML = ''; });
+        }
+
+        /* ---------- boot sequence ---------- */
+        async function boot() {
+          log('NetSim SW-8 powering on...', 'info');
+          renderLinks();
+          for (const d of DEVICES) {
+            await sleep(230);
+            d.up = true;
+            d.nic.classList.add('up');
+            portLeds[d.port].classList.add('up');
+            d.flow.classList.add('up');
+            log(`Port ${d.port}: link UP (1000 Mbps, full duplex) <-> ${d.name} [${d.ip}]`, 'learn');
+            renderLinks();
+          }
+          state.ready = true;
+          log('All 8 links are UP and working. Select a sender, pick a destination and press Send.', 'ok');
+        }
+
+        /* ---------- simulator initialization ---------- */
+        function initSimulator() {
+          buildSwitch();
+          buildDevices();
+          populateSelects();
+          refreshRings();
+          wireControls();
+          renderMac();
+          renderStats();
+          requestAnimationFrame((n) => { lastT = n; tick(n); });
+          setInterval(() => { $('#clock').textContent = timeStr(); }, 1000);
+          $('#clock').textContent = timeStr();
+          boot();
+        }
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', startApp);
+      } else {
+        startApp();
+      }
+    })();
+  </script>
+</body>
+</html>
